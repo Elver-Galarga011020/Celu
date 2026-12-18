@@ -1,0 +1,659 @@
+name: Celuverso APK
+
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Descargar el repositorio
+        uses: actions/checkout@v4
+
+      - name: Revisar que exista index.html
+        run: |
+          if [ ! -f index.html ]; then
+            echo "::error::Falta index.html en la raíz del repositorio"
+            exit 1
+          fi
+
+      - name: Instalar Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Instalar Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Preparar Android SDK
+        run: |
+          SDK="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
+          yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          "$SDK/cmdline-tools/latest/bin/sdkmanager" "platforms;android-34" "build-tools;34.0.0" > /dev/null
+
+      - name: Crear el proyecto Android (WebView + servicio de avisos)
+        run: |
+          rm -rf android-build
+          mkdir -p android-build
+          cd android-build
+          mkdir -p app/src/main/assets
+          cp ../index.html app/src/main/assets/index.html
+          mkdir -p "."
+          cat > "settings.gradle" <<'EOF'
+          pluginManagement {
+            repositories { google(); mavenCentral(); gradlePluginPortal() }
+          }
+          dependencyResolutionManagement {
+            repositories { google(); mavenCentral() }
+          }
+          rootProject.name = "Celuverso"
+          include ':app'
+          EOF
+          mkdir -p "."
+          cat > "build.gradle" <<'EOF'
+          plugins {
+            id 'com.android.application' version '8.5.2' apply false
+          }
+          EOF
+          mkdir -p "."
+          cat > "gradle.properties" <<'EOF'
+          org.gradle.jvmargs=-Xmx3g -Dfile.encoding=UTF-8
+          android.useAndroidX=true
+          android.nonTransitiveRClass=true
+          EOF
+          mkdir -p "app"
+          cat > "app/build.gradle" <<'EOF'
+          plugins {
+            id 'com.android.application'
+          }
+
+          android {
+            namespace 'com.celuverso.app'
+            compileSdk 34
+
+            defaultConfig {
+              applicationId "com.celuverso.app"
+              minSdk 26
+              targetSdk 34
+              versionCode 1
+              versionName "1.0"
+            }
+
+            buildTypes {
+              release { minifyEnabled false }
+            }
+
+            compileOptions {
+              sourceCompatibility JavaVersion.VERSION_17
+              targetCompatibility JavaVersion.VERSION_17
+            }
+          }
+
+          dependencies {
+            implementation 'androidx.webkit:webkit:1.11.0'
+          }
+          EOF
+          mkdir -p "app/src/main"
+          cat > "app/src/main/AndroidManifest.xml" <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+            <uses-permission android:name="android.permission.INTERNET" />
+            <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+            <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+            <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+            <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+            <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+            <uses-permission android:name="android.permission.WAKE_LOCK" />
+            <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+            <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+            <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+            <uses-permission android:name="android.permission.CAMERA" />
+            <uses-permission android:name="android.permission.RECORD_AUDIO" />
+            <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+            <uses-permission android:name="android.permission.VIBRATE" />
+            <uses-feature android:name="android.hardware.camera" android:required="false" />
+            <uses-feature android:name="android.hardware.location.gps" android:required="false" />
+            <uses-feature android:name="android.hardware.microphone" android:required="false" />
+
+            <application
+              android:label="Celuverso"
+              android:icon="@mipmap/ic_launcher"
+              android:allowBackup="false"
+              android:usesCleartextTraffic="true"
+              android:theme="@style/AppTheme">
+
+              <activity
+                android:name=".MainActivity"
+                android:exported="true"
+                android:launchMode="singleTask"
+                android:windowSoftInputMode="adjustResize"
+                android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout|uiMode">
+                <intent-filter>
+                  <action android:name="android.intent.action.MAIN" />
+                  <category android:name="android.intent.category.LAUNCHER" />
+                </intent-filter>
+              </activity>
+
+              <service
+                android:name=".NotifService"
+                android:exported="false"
+                android:foregroundServiceType="dataSync" />
+
+              <receiver android:name=".BootReceiver" android:exported="true">
+                <intent-filter>
+                  <action android:name="android.intent.action.BOOT_COMPLETED" />
+                </intent-filter>
+              </receiver>
+            </application>
+          </manifest>
+          EOF
+          mkdir -p "app/src/main/res/values"
+          cat > "app/src/main/res/values/styles.xml" <<'EOF'
+          <resources>
+            <style name="AppTheme" parent="android:Theme.DeviceDefault.NoActionBar">
+              <item name="android:windowBackground">@color/ic_bg</item>
+            </style>
+          </resources>
+          EOF
+          mkdir -p "app/src/main/res/values"
+          cat > "app/src/main/res/values/colors.xml" <<'EOF'
+          <resources>
+            <color name="ic_bg">#14161C</color>
+          </resources>
+          EOF
+          mkdir -p "app/src/main/res/drawable"
+          cat > "app/src/main/res/drawable/ic_fg.xml" <<'EOF'
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+            android:width="108dp" android:height="108dp"
+            android:viewportWidth="108" android:viewportHeight="108">
+            <path android:fillColor="#FFFFFF"
+              android:pathData="M38,26 h32 a4,4 0 0 1 4,4 v48 a4,4 0 0 1 -4,4 h-32 a4,4 0 0 1 -4,-4 v-48 a4,4 0 0 1 4,-4 z" />
+            <path android:fillColor="#4E4376"
+              android:pathData="M39,33 h30 v38 h-30 z" />
+            <path android:fillColor="#71B280"
+              android:pathData="M44,40 h8 v8 h-8 z M56,40 h8 v8 h-8 z M44,52 h8 v8 h-8 z M56,52 h8 v8 h-8 z" />
+            <path android:fillColor="#FFFFFF"
+              android:pathData="M51,74.5 a3,3 0 1 0 6,0 a3,3 0 1 0 -6,0 z" />
+          </vector>
+          EOF
+          mkdir -p "app/src/main/res/mipmap-anydpi-v26"
+          cat > "app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml" <<'EOF'
+          <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+            <background android:drawable="@color/ic_bg" />
+            <foreground android:drawable="@drawable/ic_fg" />
+          </adaptive-icon>
+          EOF
+          mkdir -p "app/src/main/java/com/celuverso/app"
+          cat > "app/src/main/java/com/celuverso/app/MainActivity.java" <<'EOF'
+          package com.celuverso.app;
+
+          import android.Manifest;
+          import android.app.Activity;
+          import android.content.Intent;
+          import android.content.SharedPreferences;
+          import android.content.pm.PackageManager;
+          import android.net.Uri;
+          import android.os.Build;
+          import android.os.Bundle;
+          import android.os.PowerManager;
+          import android.provider.Settings;
+          import android.webkit.GeolocationPermissions;
+          import android.webkit.JavascriptInterface;
+          import android.webkit.PermissionRequest;
+          import android.webkit.ValueCallback;
+          import android.webkit.WebChromeClient;
+          import android.webkit.WebResourceRequest;
+          import android.webkit.WebResourceResponse;
+          import android.webkit.WebSettings;
+          import android.webkit.WebView;
+          import android.webkit.WebViewClient;
+          import androidx.webkit.WebViewAssetLoader;
+          import java.util.ArrayList;
+          import java.util.List;
+
+          public class MainActivity extends Activity {
+            static volatile boolean visible = false;
+            WebView web;
+            ValueCallback<Uri[]> fileCb;
+            PermissionRequest pendingPerm;
+            GeolocationPermissions.Callback geoCb;
+            String geoOrigin;
+
+            class Bridge {
+              @JavascriptInterface
+              public void cfg(String json) {
+                SharedPreferences p = getSharedPreferences("c", 0);
+                if (json != null && !json.equals(p.getString("cfg", ""))) {
+                  p.edit().putString("cfg", json).apply();
+                  NotifService.cfgChanged();
+                }
+              }
+
+              @JavascriptInterface
+              public boolean isApp() {
+                return true;
+              }
+            }
+
+            @Override
+            protected void onCreate(Bundle b) {
+              super.onCreate(b);
+              getWindow().setStatusBarColor(0xFF14161C);
+              getWindow().setNavigationBarColor(0xFF14161C);
+              web = new WebView(this);
+              setContentView(web);
+              WebSettings s = web.getSettings();
+              s.setJavaScriptEnabled(true);
+              s.setDomStorageEnabled(true);
+              s.setDatabaseEnabled(true);
+              s.setMediaPlaybackRequiresUserGesture(false);
+              s.setAllowFileAccess(false);
+              s.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
+
+              final WebViewAssetLoader loader = new WebViewAssetLoader.Builder()
+                  .addPathHandler("/assets/", new WebViewAssetLoader.AssetsPathHandler(this))
+                  .build();
+
+              web.setWebViewClient(new WebViewClient() {
+                @Override
+                public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) {
+                  return loader.shouldInterceptRequest(r.getUrl());
+                }
+
+                @Override
+                public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
+                  if (!r.isForMainFrame()) return false;
+                  Uri u = r.getUrl();
+                  if ("appassets.androidplatform.net".equals(u.getHost())) return false;
+                  try {
+                    startActivity(new Intent(Intent.ACTION_VIEW, u));
+                  } catch (Exception e) {
+                  }
+                  return true;
+                }
+              });
+
+              web.setWebChromeClient(new WebChromeClient() {
+                @Override
+                public void onPermissionRequest(final PermissionRequest r) {
+                  runOnUiThread(new Runnable() {
+                    public void run() {
+                      List<String> miss = new ArrayList<String>();
+                      for (String res : r.getResources()) {
+                        if (PermissionRequest.RESOURCE_VIDEO_CAPTURE.equals(res)
+                            && checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED)
+                          miss.add(Manifest.permission.CAMERA);
+                        if (PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(res)
+                            && checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED)
+                          miss.add(Manifest.permission.RECORD_AUDIO);
+                      }
+                      if (miss.isEmpty()) {
+                        r.grant(r.getResources());
+                      } else {
+                        pendingPerm = r;
+                        requestPermissions(miss.toArray(new String[0]), 2);
+                      }
+                    }
+                  });
+                }
+
+                @Override
+                public void onGeolocationPermissionsShowPrompt(String origin, GeolocationPermissions.Callback cb) {
+                  if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED) {
+                    cb.invoke(origin, true, false);
+                  } else {
+                    geoCb = cb;
+                    geoOrigin = origin;
+                    requestPermissions(new String[] {
+                        Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION }, 3);
+                  }
+                }
+
+                @Override
+                public boolean onShowFileChooser(WebView w, ValueCallback<Uri[]> cb, FileChooserParams p) {
+                  if (fileCb != null) fileCb.onReceiveValue(null);
+                  fileCb = cb;
+                  Intent i = new Intent(Intent.ACTION_GET_CONTENT);
+                  i.addCategory(Intent.CATEGORY_OPENABLE);
+                  i.setType("*/*");
+                  i.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+                  try {
+                    startActivityForResult(Intent.createChooser(i, "Elegir archivo"), 1);
+                  } catch (Exception e) {
+                    fileCb = null;
+                    return false;
+                  }
+                  return true;
+                }
+              });
+
+              web.addJavascriptInterface(new Bridge(), "Celuverso");
+              web.loadUrl("https://appassets.androidplatform.net/assets/index.html");
+
+              startNotifService();
+              if (Build.VERSION.SDK_INT >= 33
+                  && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                requestPermissions(new String[] { Manifest.permission.POST_NOTIFICATIONS }, 1);
+              } else {
+                askBattery();
+              }
+            }
+
+            void startNotifService() {
+              try {
+                startForegroundService(new Intent(this, NotifService.class));
+              } catch (Exception e) {
+              }
+            }
+
+            void askBattery() {
+              try {
+                SharedPreferences p = getSharedPreferences("c", 0);
+                PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
+                if (!p.getBoolean("bat", false) && !pm.isIgnoringBatteryOptimizations(getPackageName())) {
+                  p.edit().putBoolean("bat", true).apply();
+                  Intent i = new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS);
+                  i.setData(Uri.parse("package:" + getPackageName()));
+                  startActivity(i);
+                }
+              } catch (Exception e) {
+              }
+            }
+
+            @Override
+            public void onRequestPermissionsResult(int code, String[] perms, int[] res) {
+              boolean ok = res.length > 0;
+              for (int r : res) if (r != PackageManager.PERMISSION_GRANTED) ok = false;
+              if (code == 1) {
+                startNotifService();
+                askBattery();
+              } else if (code == 2 && pendingPerm != null) {
+                if (ok) pendingPerm.grant(pendingPerm.getResources());
+                else pendingPerm.deny();
+                pendingPerm = null;
+              } else if (code == 3 && geoCb != null) {
+                geoCb.invoke(geoOrigin, ok, false);
+                geoCb = null;
+              }
+            }
+
+            @Override
+            protected void onActivityResult(int req, int res, Intent data) {
+              if (req == 1 && fileCb != null) {
+                fileCb.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(res, data));
+                fileCb = null;
+              }
+            }
+
+            @Override
+            public void onBackPressed() {
+              web.evaluateJavascript(
+                  "(function(){var a=document.getElementById('app');if(a&&a.classList.contains('on')){document.getElementById('back').click();return 1}return 0})()",
+                  new ValueCallback<String>() {
+                    public void onReceiveValue(String v) {
+                      if (!"1".equals(v)) moveTaskToBack(true);
+                    }
+                  });
+            }
+
+            @Override
+            protected void onResume() {
+              super.onResume();
+              visible = true;
+            }
+
+            @Override
+            protected void onPause() {
+              visible = false;
+              super.onPause();
+            }
+          }
+          EOF
+          mkdir -p "app/src/main/java/com/celuverso/app"
+          cat > "app/src/main/java/com/celuverso/app/NotifService.java" <<'EOF'
+          package com.celuverso.app;
+
+          import android.app.Notification;
+          import android.app.NotificationChannel;
+          import android.app.NotificationManager;
+          import android.app.PendingIntent;
+          import android.app.Service;
+          import android.content.Intent;
+          import android.content.SharedPreferences;
+          import android.content.pm.ServiceInfo;
+          import android.os.Build;
+          import android.os.IBinder;
+          import java.io.BufferedReader;
+          import java.io.InputStreamReader;
+          import java.net.HttpURLConnection;
+          import java.net.URL;
+          import java.util.ArrayList;
+          import java.util.HashSet;
+          import java.util.List;
+          import java.util.Set;
+          import org.json.JSONArray;
+          import org.json.JSONObject;
+
+          public class NotifService extends Service {
+            static volatile NotifService inst;
+            static volatile boolean dirty = false;
+            volatile HttpURLConnection cur;
+            volatile boolean run = false;
+            Thread th;
+            final Set<String> seen = new HashSet<String>();
+
+            static void cfgChanged() {
+              dirty = true;
+              NotifService s = inst;
+              if (s != null && s.cur != null) {
+                try {
+                  s.cur.disconnect();
+                } catch (Exception e) {
+                }
+              }
+            }
+
+            @Override
+            public IBinder onBind(Intent i) {
+              return null;
+            }
+
+            @Override
+            public void onCreate() {
+              super.onCreate();
+              inst = this;
+              NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+              nm.createNotificationChannel(new NotificationChannel("svc", "Celuverso activo", NotificationManager.IMPORTANCE_LOW));
+              NotificationChannel ch = new NotificationChannel("msg", "Mensajes", NotificationManager.IMPORTANCE_HIGH);
+              ch.enableVibration(true);
+              nm.createNotificationChannel(ch);
+            }
+
+            @Override
+            public int onStartCommand(Intent intent, int flags, int startId) {
+              Notification n = new Notification.Builder(this, "svc")
+                  .setSmallIcon(android.R.drawable.ic_dialog_info)
+                  .setContentTitle("Celuverso")
+                  .setContentText("Recibiendo mensajes y avisos")
+                  .setOngoing(true)
+                  .build();
+              try {
+                if (Build.VERSION.SDK_INT >= 29) startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
+                else startForeground(1, n);
+              } catch (Exception e) {
+              }
+              if (th == null || !th.isAlive()) {
+                run = true;
+                th = new Thread(new Runnable() {
+                  public void run() {
+                    loop();
+                  }
+                });
+                th.start();
+              }
+              return START_STICKY;
+            }
+
+            @Override
+            public void onDestroy() {
+              run = false;
+              inst = null;
+              try {
+                if (cur != null) cur.disconnect();
+              } catch (Exception e) {
+              }
+              super.onDestroy();
+            }
+
+            void loop() {
+              int back = 5000;
+              SharedPreferences p = getSharedPreferences("c", 0);
+              while (run) {
+                try {
+                  dirty = false;
+                  JSONObject c = new JSONObject(p.getString("cfg", "{}"));
+                  String wa = c.optString("wa");
+                  String ig = c.optString("ig");
+                  List<String> tp = new ArrayList<String>();
+                  if (wa.matches("\\d{10}")) tp.add("wasap-" + wa);
+                  if (ig.matches("[a-z0-9_]{3,15}")) tp.add("instap-u-" + ig);
+                  if (tp.isEmpty()) {
+                    Thread.sleep(10000);
+                    continue;
+                  }
+                  long since = p.getLong("since", 0);
+                  if (since == 0) {
+                    since = System.currentTimeMillis() / 1000;
+                    p.edit().putLong("since", since).apply();
+                  }
+                  URL u = new URL("https://ntfy.sh/" + String.join(",", tp) + "/json?since=" + since);
+                  HttpURLConnection h = (HttpURLConnection) u.openConnection();
+                  cur = h;
+                  h.setConnectTimeout(20000);
+                  h.setReadTimeout(120000);
+                  BufferedReader r = new BufferedReader(new InputStreamReader(h.getInputStream(), "UTF-8"));
+                  back = 5000;
+                  String line;
+                  while (run && !dirty && (line = r.readLine()) != null) {
+                    handle(line, c, wa, ig);
+                  }
+                  try {
+                    r.close();
+                  } catch (Exception e) {
+                  }
+                  h.disconnect();
+                } catch (InterruptedException e) {
+                  break;
+                } catch (Exception e) {
+                  if (!dirty) {
+                    try {
+                      Thread.sleep(back);
+                    } catch (InterruptedException x) {
+                      break;
+                    }
+                    back = Math.min(back * 2, 60000);
+                  }
+                }
+              }
+            }
+
+            void handle(String line, JSONObject c, String wa, String ig) {
+              try {
+                JSONObject e = new JSONObject(line);
+                if (!"message".equals(e.optString("event"))) return;
+                String id = e.optString("id");
+                SharedPreferences p = getSharedPreferences("c", 0);
+                if (id.length() == 0 || id.equals(p.getString("lastId", "")) || seen.contains(id)) return;
+                if (seen.size() > 200) seen.clear();
+                seen.add(id);
+                p.edit().putLong("since", e.optLong("time")).putString("lastId", id).apply();
+                if (MainActivity.visible) return;
+                String topic = e.optString("topic");
+                JSONObject m = new JSONObject(e.optString("message"));
+                String from = m.optString("from");
+                if (topic.startsWith("wasap-")) {
+                  if (!wa.equals(m.optString("to")) || from.equals(wa) || !from.matches("\\d{10}")) return;
+                  JSONObject names = c.optJSONObject("names");
+                  String nm = names != null ? names.optString(from, from) : from;
+                  push(id.hashCode(), "💬 " + nm, m.optString("text"));
+                } else if (topic.startsWith("instap-u-")) {
+                  if (!from.matches("[a-z0-9_]{3,15}") || from.equals(ig)) return;
+                  String k = m.optString("k");
+                  if ("dm".equals(k)) {
+                    JSONArray f = c.optJSONArray("fng");
+                    boolean ok = false;
+                    if (f != null) for (int i = 0; i < f.length(); i++) if (from.equals(f.optString(i))) ok = true;
+                    if (ok) push(id.hashCode(), "📸 @" + from, m.optString("text"));
+                  } else if ("follow".equals(k) && m.optBoolean("on")) {
+                    push(id.hashCode(), "📸 @" + from, "empezó a seguirte");
+                  }
+                }
+              } catch (Exception x) {
+              }
+            }
+
+            void push(int nid, String title, String body) {
+              if (body.length() > 300) body = body.substring(0, 300);
+              Intent i = new Intent(this, MainActivity.class);
+              i.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_NEW_TASK);
+              PendingIntent pi = PendingIntent.getActivity(this, 0, i, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+              Notification n = new Notification.Builder(this, "msg")
+                  .setSmallIcon(android.R.drawable.stat_notify_chat)
+                  .setContentTitle(title)
+                  .setContentText(body)
+                  .setStyle(new Notification.BigTextStyle().bigText(body))
+                  .setContentIntent(pi)
+                  .setAutoCancel(true)
+                  .setCategory(Notification.CATEGORY_MESSAGE)
+                  .build();
+              ((NotificationManager) getSystemService(NOTIFICATION_SERVICE)).notify(nid, n);
+            }
+          }
+          EOF
+          mkdir -p "app/src/main/java/com/celuverso/app"
+          cat > "app/src/main/java/com/celuverso/app/BootReceiver.java" <<'EOF'
+          package com.celuverso.app;
+
+          import android.content.BroadcastReceiver;
+          import android.content.Context;
+          import android.content.Intent;
+
+          public class BootReceiver extends BroadcastReceiver {
+            @Override
+            public void onReceive(Context c, Intent i) {
+              try {
+                c.startForegroundService(new Intent(c, NotifService.class));
+              } catch (Exception e) {
+              }
+            }
+          }
+          EOF
+
+      - name: Compilar el APK
+        working-directory: android-build
+        run: gradle assembleDebug --no-daemon --stacktrace
+
+      - name: Renombrar el APK
+        run: cp android-build/app/build/outputs/apk/debug/app-debug.apk Celuverso.apk
+
+      - name: Guardar el APK (Actions)
+        uses: actions/upload-artifact@v4
+        with:
+          name: Celuverso-APK
+          path: Celuverso.apk
+
+      - name: Publicar el APK (Releases)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: celuverso-${{ github.run_number }}
+          name: Celuverso ${{ github.run_number }}
+          files: Celuverso.apk
